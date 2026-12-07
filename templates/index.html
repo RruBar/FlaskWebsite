@@ -181,7 +181,9 @@
 
 <!--                      <h2 class="mb-4" data-aos="fade-up" data-aos-delay="300">{{index.結尾內文|safe}}</h2>-->
                       <p class="mb-4" data-aos="fade-up" data-aos-delay="300">
-                              {% if results != undefined %}
+                              {% if results is none %}
+                                暫無資料
+                              {% else %}
                                 <table border="2">
 
                                     <tr>
@@ -200,7 +202,7 @@
                                     </tr>
                                     {% endfor %}
                                 </table>
-                                {% endif %}
+                              {% endif %}
                       </p>
 
                       <p data-aos="fade-up" data-aos-delay="400">
