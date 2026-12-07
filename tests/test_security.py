@@ -23,6 +23,12 @@ class SecurityTests(unittest.TestCase):
         with app.app_context():
             db.drop_all()
 
+    def test_homepage_without_weather_api_key_shows_unavailable_message(self):
+        response = self.client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("暫無資料", response.text)
+
     def csrf(self, page):
         response = self.client.get(page)
         self.assertEqual(response.status_code, 200)
