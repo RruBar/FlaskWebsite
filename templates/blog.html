@@ -14,8 +14,11 @@
                         <div class="blog-info" >
                             <h3 class="blog-category text-danger">發表日期{{post.date}}</h3>
                             <h2><a href="{{ url_for('blog_detail', post_id=post.id) }}">{{post.title}}</a></h2>
-                            {% if current_user.id==1 %}
-                            <a href="{{url_for('delete_post', post_id=post.id) }}">✘</a>
+                            {% if current_user.is_authenticated and current_user.is_admin %}
+                            <form method="post" action="{{ url_for('delete_post', post_id=post.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" class="btn btn-link">Delete post</button>
+                            </form>
                             {% endif %}
                         </div>
                     </div>
@@ -24,7 +27,7 @@
             {% endif %}
         <div class="row">
             <div class="col align-self-end">
-                {% if current_user.id==1 %}
+                {% if current_user.is_authenticated and current_user.is_admin %}
                 <div class="post-btn">
                     <a class="btn btn-primary float-right" href="{{url_for('add_new_post')}}"> Create New Post</a>
                 </div>

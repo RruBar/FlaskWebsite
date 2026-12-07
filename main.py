@@ -3,32 +3,34 @@
 # 在當前目錄生成req文件
 pipreqs. - -encoding = utf8 - -force
 """
-import datetime,os
+import os
 import smtplib,requests
+import click
 import flask
+import nh3
 from flask import Flask, render_template, redirect, url_for, flash,abort
 from web_form import RegisterForm,LoginForm,CreatePostForm,CommentForm
 from functools import wraps
-from flask_bootstrap import Bootstrap
-from flask_ckeditor import CKEditor
+from flask_wtf.csrf import CSRFProtect
 from datetime import date
+from markupsafe import Markup
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import relationship
 from flask_login import UserMixin, login_user, LoginManager, login_required, current_user, logout_user
-from flask_gravatar import Gravatar #　Gravatar功能用來提供comment時的頭像用
-
-# import ssl #  SSL  處理，  https    SSSSSS 就需要加上以下2行
-# ssl._create_default_https_context = ssl._create_unverified_context    # 因.urlopen發生問題，將ssl憑證排除
-
 
 app = Flask(__name__,static_url_path='/static')
-app.config['SECRET_KEY'] = os.environ.get("SECRET_KEY")
-ckeditor = CKEditor(app)
-Bootstrap(app)
+app.config['SECRET_KEY'] = os.environ["SECRET_KEY"]
+app.config['SESSION_COOKIE_SECURE'] = os.environ.get("SESSION_COOKIE_SECURE") == "1"
+app.config['SESSION_COOKIE_SAMESITE'] = "Lax"
+CSRFProtect(app)
 
 ##CONNECT TO DB
-app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get("DATABASE_URL","sqlite:///blog.db")
+database_url = make_url(os.environ.get("DATABASE_URL", "sqlite:///blog.db"))
+if database_url.drivername in {"postgres", "postgresql"}:
+    database_url = database_url.set(drivername="postgresql+psycopg2")
+app.config['SQLALCHEMY_DATABASE_URI'] = database_url
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db = SQLAlchemy(app)
 
@@ -37,7 +39,7 @@ login_manger.init_app(app)
 
 @login_manger.user_loader
 def load_user(user_id):
-    return User.query.get(int(user_id))
+    return db.session.get(User, int(user_id))
 
 # 個人網站相關Table
 class User(UserMixin,db.Model):
@@ -50,6 +52,16 @@ class User(UserMixin,db.Model):
     #The "author" refers to the author property in the BlogPost class.
     posts = relationship("BlogPost",back_populates="author")
     comments = relationship("Comment",back_populates='comment_author')
+    admin_role = relationship("BlogAdmin", uselist=False, cascade="all, delete-orphan")
+
+    @property
+    def is_admin(self):
+        return self.admin_role is not None
+
+
+class BlogAdmin(db.Model):
+    __tablename__ = "blog_admins"
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), primary_key=True)
 
 class BlogPost(db.Model):
     __tablename__ = "blog_posts"
@@ -77,21 +89,50 @@ class Comment(db.Model):
     text=db.Column(db.Text, nullable=False)
 
 
-db.create_all()
+with app.app_context():
+    db.create_all()
+    db.engine.dispose()
+
+
+@app.cli.command("grant-admin")
+@click.argument("email")
+def grant_admin(email):
+    """Grant blog administrator rights to an existing account."""
+    user = User.query.filter_by(email=email).first()
+    if user is None:
+        raise click.ClickException("No account matches that email.")
+    if not user.is_admin:
+        user.admin_role = BlogAdmin()
+        db.session.commit()
+    click.echo("Administrator access is enabled for this account.")
+
+
+@app.template_filter("blog_html")
+def blog_html(value):
+    return Markup(nh3.clean(
+        value,
+        tags={"a", "blockquote", "br", "code", "em", "h1", "h2", "h3", "h4",
+              "h5", "h6", "hr", "img", "li", "ol", "p", "pre", "strong",
+              "b", "i", "u", "s", "ul", "table", "thead", "tbody", "tr", "th", "td"},
+        attributes={"a": {"href", "title"}, "img": {"src", "alt", "title"}},
+        url_schemes={"https", "http", "mailto"},
+    ))
 
 def admin_only(fun):
     @wraps(fun)
     def decorated_fun(*args, **kwargs):
-        # 如果使用者ID不等於1，顯示403error
-        if current_user.id !=1:
+        if not current_user.is_authenticated or not current_user.is_admin:
             return abort(403)
         return fun(*args, **kwargs)
     return decorated_fun
 
 
-weather_url="https://opendata.cwb.gov.tw/api/v1/rest/datastore/F-C0032-001?Authorization=rdec-key-123-45678-011121314"
-def get_weather(url:str):
-    response = requests.get(url)
+weather_url = "https://opendata.cwa.gov.tw/api/v1/rest/datastore/F-C0032-001"
+
+
+def get_weather(api_key):
+    response = requests.get(weather_url, headers={"Authorization": api_key}, timeout=5)
+    response.raise_for_status()
     data=response.json()
     data=data["records"]["location"]
     cols=["縣市","現在天氣","氣溫","降雨機率"]
@@ -106,10 +147,13 @@ def get_weather(url:str):
 
 @app.route("/")
 def home():
+    cols, results = ["目前", "資料抓取", "出現", "異常狀況"], None
+    api_key = os.environ.get("CWA_API_KEY")
     try:
-        cols,results=get_weather(weather_url)
-    except:
-        cols,results=["目前","資料抓取","出現","異常狀況"],None
+        if api_key:
+            cols, results = get_weather(api_key)
+    except (requests.RequestException, KeyError, IndexError, TypeError, ValueError):
+        app.logger.warning("Weather data is unavailable.")
     index_dict={
         "首頁開頭":"Hi，我叫何柏融，歡迎來到我的個人網站逛逛<br>既然都來了不訪再多看看我的作品😀",
         "聯繫信箱":" hbr199320xy@gmail.com",
@@ -138,7 +182,7 @@ def register():
             return redirect(url_for('login'))
         else:
             # pass
-            hash_password=generate_password_hash(register_form.password.data,method='pbkdf2:sha256',salt_length=8)
+            hash_password = generate_password_hash(register_form.password.data)
             new_user=User(name=register_form.name.data,
                           email=register_form.email.data,
                           password=hash_password)
@@ -167,7 +211,8 @@ def login():
             return redirect(url_for('home'))
     return render_template("login.html",form=loginform,current_user=current_user)
 
-@app.route('/logout')
+@app.post('/logout')
+@login_required
 def logout():
     logout_user()
     return redirect(url_for('home'))
@@ -200,7 +245,6 @@ def contact():
 def blog():
     posts = BlogPost.query.all()
     posts.reverse()
-    print(posts)
     # 今天筆數<=1筆時，只顯示
     if len(posts)==0:
         posts=False
@@ -229,7 +273,7 @@ def add_new_post():
 @app.route("/edit-post/<int:post_id>",methods=["POST","GET"])
 @admin_only
 def edit_post(post_id):
-    post = BlogPost.query.get(post_id)
+    post = db.get_or_404(BlogPost, post_id)
     edit_form = CreatePostForm(
         title=post.title,
         subtitle=post.subtitle,
@@ -246,16 +290,13 @@ def edit_post(post_id):
         db.session.commit()
         return redirect(url_for("blog", post_id=post.id))
 
-    return render_template("make-post.html", form=edit_form,current_user=current_user)
+    return render_template("make-post.html", form=edit_form, current_user=current_user, is_edit=True)
 
-
-
-gravatar = Gravatar(app,size=100, rating='g', default='retro', force_default=False, force_lower=False)
 
 
 @app.route("/post-detail/<int:post_id>",methods=["GET","POST"])
 def blog_detail(post_id):
-    requested_post = BlogPost.query.get(post_id)
+    requested_post = db.get_or_404(BlogPost, post_id)
     form = CommentForm()
     comment_content = form.body.data
     if form.validate_on_submit():
@@ -265,18 +306,19 @@ def blog_detail(post_id):
         new_comment = Comment(text=comment_content, comment_author=current_user, parent_post=requested_post)
         db.session.add(new_comment)
         db.session.commit()
+        return redirect(url_for("blog_detail", post_id=post_id))
     return render_template("post-detail.html", post=requested_post, current_user=current_user, form=form,locate_index=False)
 
     # html_blog_detail=flask.render_template("blog-detail.html",locate_index=False)
     # return html_blog_detail
 
-@app.route("/delete/<int:post_id>")
+@app.post("/delete/<int:post_id>")
 @admin_only
 def delete_post(post_id):
-    post_to_delete = BlogPost.query.get(post_id)
+    post_to_delete = db.get_or_404(BlogPost, post_id)
     db.session.delete(post_to_delete)
     db.session.commit()
-    return redirect(url_for('get_all_posts'))
+    return redirect(url_for('blog'))
 
 
 @app.route("/project-detail")
@@ -287,4 +329,4 @@ def project_detail():
 
 
 if __name__ == '__main__':
-   app.run(port=5000,debug=True,host='0.0.0.0')
+    app.run(port=5000, debug=False, host="127.0.0.1")

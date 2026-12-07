@@ -1,7 +1,5 @@
-{% extends 'bootstrap/base.html' %}
-{% import "bootstrap/wtf.html" as wtf %}
+{% from "forms.html" import render_form %}
 
-{% block content %}
 {% include "header.html" %}
 
 <!--  &lt;!&ndash; Page Header &ndash;&gt;-->
@@ -38,11 +36,10 @@
         <h1>Log In</h1>
         <span class="subheading">歡迎回來</span>
       </div>
-        {{ wtf.quick_form(form, novalidate=True, button_map={"submit": "primary"}) }}
+        {{ render_form(form) }}
       </div>
     </div>
   </div>
 
 
 {% include "footer.html" %}
-{% endblock %}
