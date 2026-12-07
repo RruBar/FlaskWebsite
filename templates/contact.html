@@ -22,6 +22,7 @@
                     <!-- Follow https://templatemo.com/contact page to setup your own contact form -->
                     
                       <form action="{{url_for('contact') }}" method="post" class="contact-form" data-aos="fade-up" data-aos-delay="300" role="form">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <div class="row">
                         {% if not current_user.is_authenticated : %}
                           <div class="col-lg-6 col-12">

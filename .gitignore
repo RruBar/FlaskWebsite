@@ -168,3 +168,11 @@ cython_debug/
 #.idea/
 
 # End of https://www.toptal.com/developers/gitignore/api/flask
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.tooling/
+.uv-cache/
+.uv-python/
+instance/
